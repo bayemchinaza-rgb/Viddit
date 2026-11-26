@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+.gradle/
+build/
+dist/
+
+# Keep the previous instance-segmentation model out of this semantic-only project.
+yolo26n-seg.onnx
+
