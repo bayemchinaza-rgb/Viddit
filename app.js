@@ -138,8 +138,44 @@ function postprocess(results, outputNames, meta) {
   const tensor = results[outputNames[0]];
   const dims = tensor.dims;
   const data = tensor.data;
+
+  // YOLO26m-sem exports an already-decoded class map with shape [1, height, width].
+  // Keep support for score tensors too, in case a different export is used later.
+  if (dims.length === 3 && dims[0] === 1) {
+    const height = dims[1];
+    const width = dims[2];
+    const pixelCount = width * height;
+    if (data.length !== pixelCount) {
+      throw new Error(`Expected ${pixelCount} semantic class IDs, got ${data.length}.`);
+    }
+
+    const classMap = new Uint8Array(pixelCount);
+    for (let pixel = 0; pixel < pixelCount; pixel++) {
+      const value = Number(data[pixel]);
+      const classId = Math.round(value);
+      if (
+        !Number.isFinite(value) ||
+        Math.abs(value - classId) > 0.001 ||
+        classId < 0 ||
+        classId >= CLASS_NAMES.length
+      ) {
+        throw new Error(`Invalid Cityscapes class ID ${data[pixel]} at pixel ${pixel}.`);
+      }
+      classMap[pixel] = classId;
+    }
+
+    return {
+      classMap,
+      width,
+      height,
+      scale: meta.scale,
+      metaDx: meta.dx / meta.scale,
+      metaDy: meta.dy / meta.scale
+    };
+  }
+
   if (dims.length !== 4 || dims[0] !== 1) {
-    throw new Error(`Expected semantic output [1, classes, height, width], got [${dims.join(', ')}].`);
+    throw new Error(`Expected semantic class map [1, height, width] or scores [1, classes, height, width], got [${dims.join(', ')}].`);
   }
   const channelFirst = dims[1] === CLASS_NAMES.length;
   const channels = channelFirst ? dims[1] : dims[3];
