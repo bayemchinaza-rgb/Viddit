@@ -39,18 +39,47 @@ function getModel() {
       }
 
       ort.env.wasm.wasmPaths = ORT_WASM_PATH;
-      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.numThreads = 0;
       ort.env.logLevel = 'error';
 
-      const session = await ort.InferenceSession.create(
-        MODEL_URL,
-        { executionProviders: ['wasm'] }
-      );
+      let session = null;
+      let executionProvider = 'WASM';
+      let webGpuReady = false;
+
+      if (typeof navigator !== 'undefined' && navigator.gpu) {
+        try {
+          webGpuReady = Boolean(await navigator.gpu.requestAdapter());
+        } catch (e) {
+          webGpuReady = false;
+        }
+      }
+
+      if (webGpuReady) {
+        try {
+          ort.env.webgpu.powerPreference = 'high-performance';
+          session = await ort.InferenceSession.create(
+            MODEL_URL,
+            { executionProviders: ['webgpu', 'wasm'] }
+          );
+          executionProvider = 'WebGPU';
+        } catch (e) {
+          console.warn('WebGPU session unavailable; using WASM.', e);
+        }
+      }
+
+      if (!session) {
+        ort.env.wasm.proxy = true;
+        session = await ort.InferenceSession.create(
+          MODEL_URL,
+          { executionProviders: ['wasm'] }
+        );
+      }
 
       return {
         session,
         inputName: session.inputNames[0],
-        outputNames: session.outputNames
+        outputNames: session.outputNames,
+        executionProvider
       };
     })();
 
@@ -203,13 +232,17 @@ function postprocess(results, outputNames, meta) {
    --------------------------------------------------------------- */
 
 async function predictWithModel(source) {
-  const { session, inputName, outputNames } = await getModel();
+  const { session, inputName, outputNames, executionProvider } = await getModel();
   const startedAt = performance.now();
   const meta = preprocess(source);
   const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, INPUT_SIZE, INPUT_SIZE]);
   const results = await session.run({ [inputName]: tensor });
   const segmentation = postprocess(results, outputNames, meta);
-  return { detections: segmentation, ms: performance.now() - startedAt };
+  return {
+    detections: segmentation,
+    ms: performance.now() - startedAt,
+    executionProvider
+  };
 }
 
 /* ---------------------------------------------------------------
@@ -379,7 +412,7 @@ function init() {
     );
 
     try {
-      const { detections, ms } =
+      const { detections, ms, executionProvider } =
         await predictWithModel(srcCanvas);
 
       const ctx = resultCanvas.getContext('2d');
@@ -394,7 +427,7 @@ function init() {
 
       setText(
         detectionStatus,
-        `${summarize(detections)} (${Math.round(ms)} ms)`
+        `${summarize(detections)} (${Math.round(ms)} ms · ${executionProvider})`
       );
     } catch (e) {
       console.error(e);
@@ -545,7 +578,7 @@ function init() {
       camBusy = true;
 
       try {
-        const { detections, ms } =
+        const { detections, ms, executionProvider } =
           await predictWithModel(camVideo);
 
         if (!camRunning) return;
@@ -574,7 +607,7 @@ function init() {
 
         setText(
           camStatus,
-          `${summarize(detections)} · ${Math.round(ms)} ms · ${camFps.toFixed(1)} fps`
+          `${summarize(detections)} · ${Math.round(ms)} ms · ${camFps.toFixed(1)} fps · ${executionProvider}`
         );
       } catch (e) {
         console.error(e);
@@ -823,7 +856,7 @@ function init() {
       vidLastTime = vidVideo.currentTime;
 
       try {
-        const { detections, ms } =
+        const { detections, ms, executionProvider } =
           await predictWithModel(vidVideo);
 
         if (!vidRunning) return;
@@ -851,7 +884,7 @@ function init() {
 
         setText(
           vidStatus,
-          `${summarize(detections)} · ${Math.round(ms)} ms · ${vidFps.toFixed(1)} fps`
+          `${summarize(detections)} · ${Math.round(ms)} ms · ${vidFps.toFixed(1)} fps · ${executionProvider}`
         );
       } catch (e) {
         console.error(e);
