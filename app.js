@@ -4,6 +4,7 @@
 */
 
 const MODEL_URL = './yolo26m-sem.onnx';
+const MODEL_URL_FP16 = './yolo26m-sem-fp16.onnx';
 const INPUT_SIZE = 640;
 const MAX_IMAGE_SIDE = 1920;
 const ORT_WASM_PATH =
@@ -43,7 +44,7 @@ function getModel() {
       ort.env.logLevel = 'error';
 
       let session = null;
-      let executionProvider = 'WASM';
+      let executionProvider = 'WASM FP32';
       let webGpuReady = false;
 
       if (typeof navigator !== 'undefined' && navigator.gpu) {
@@ -55,15 +56,24 @@ function getModel() {
       }
 
       if (webGpuReady) {
-        try {
-          ort.env.webgpu.powerPreference = 'high-performance';
-          session = await ort.InferenceSession.create(
-            MODEL_URL,
-            { executionProviders: ['webgpu', 'wasm'] }
-          );
-          executionProvider = 'WebGPU';
-        } catch (e) {
-          console.warn('WebGPU session unavailable; using WASM.', e);
+        ort.env.webgpu.powerPreference = 'high-performance';
+
+        const webGpuModels = [
+          { url: MODEL_URL_FP16, label: 'WebGPU FP16' },
+          { url: MODEL_URL, label: 'WebGPU FP32' }
+        ];
+
+        for (const candidate of webGpuModels) {
+          try {
+            session = await ort.InferenceSession.create(
+              candidate.url,
+              { executionProviders: ['webgpu', 'wasm'] }
+            );
+            executionProvider = candidate.label;
+            break;
+          } catch (e) {
+            console.warn(`${candidate.label} session unavailable.`, e);
+          }
         }
       }
 
@@ -73,6 +83,7 @@ function getModel() {
           MODEL_URL,
           { executionProviders: ['wasm'] }
         );
+        executionProvider = 'WASM FP32';
       }
 
       return {
